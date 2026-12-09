@@ -499,8 +499,10 @@ ds_nloop:
 -- would without the zoom, also in fields a branch does not write; afterwards D_BASE takes the
 -- game's new values. Then, while zoomed, the fields are made smaller for the zoom: fewer tiles,
 -- the middle moved, scrolling slower by the zoom. At 100 % the game's own values stay. Then
--- the camera is clamped again for the new size.
+-- the camera is clamped again for the new size. The next frame steps the zoom, so a new screen
+-- size is checked before the map is drawn at it.
 T.setup = [[
+  mov dword [D_NEEDSTEP], 1
   push ecx
   mov eax, [D_BASE+0]
   mov [ecx+0x88], eax
