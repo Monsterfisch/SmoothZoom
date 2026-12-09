@@ -1,6 +1,6 @@
 # Smooth Zoom
 
-Version 1.0.4
+Version 1.0.5
 
 Zoomez sur la carte avec la molette de la souris. Tournez vers le haut sur la carte pour zoomer
 en douceur, vers le bas pour dézoomer. Le point sous la souris reste sous la souris pendant le

@@ -1,6 +1,6 @@
 # Smooth Zoom
 
-Verzió 1.0.4
+Verzió 1.0.5
 
 Nagyítsd a térképet az egérgörgővel. Görgess felfelé a térkép fölött a sima nagyításhoz, lefelé
 a kicsinyítéshez. Az egér alatti pont nagyítás közben az egér alatt marad. A görgő már nem ugrik

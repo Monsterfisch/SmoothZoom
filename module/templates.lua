@@ -850,9 +850,11 @@ T.clip = [[
 ]]
 
 -- In renderMap where the first table index is stored (`mov ecx, ebx / mov [esp+0x40], edx`):
--- zoomed out past the zoomed-out view, stop the rows before the screen-to-tile table of this
--- map turn runs out (every row moves 200 or 201 entries on, a row reads up to tiles-per-row
--- entries past it). Reading past it is what crashes the game when it draws too many rows.
+-- zoomed out past the zoomed-out view, stop the rows where the screen-to-tile table of this
+-- map turn (80400 entries) runs out. A row reads up to tiles-per-row entries past its first
+-- index, and rows move 200 and 201 entries on in turn, so k rows after the first fit while
+-- k * 401 <= 2 * (last entry - first index - tiles-per-row) - 1. Reading past the table is what
+-- crashes the game when it draws too many rows.
 T.rows = [[
   mov ecx, ebx
   mov [esp+0x40], edx
@@ -877,17 +879,23 @@ rw_n4:
   jne rw_got
   mov ecx, 0x3AE38
 rw_got:
-  add ecx, 80400 - 420
+  add ecx, 80400 - 1
   sub ecx, edx
   sub ecx, [ebx+0x88]
-  sub ecx, 16
+  mov eax, [esp+0x64]
+  test ecx, ecx
+  jl rw_pos
+  inc eax
+  lea ecx, [ecx+ecx-1]
+  test ecx, ecx
+  jle rw_pos
+  push eax
   mov eax, ecx
-  cdq
-  mov ecx, 201
-  idiv ecx
-  test eax, eax
-  jge rw_pos
-  xor eax, eax
+  xor edx, edx
+  mov ecx, 401
+  div ecx
+  pop ecx
+  add eax, ecx
 rw_pos:
   cmp [esp+0x68], eax
   jle rw_done

@@ -1,6 +1,6 @@
 # Smooth Zoom
 
-Versión 1.0.4
+Versión 1.0.5
 
 Haz zoom en el mapa con la rueda del ratón. Gira hacia arriba sobre el mapa para acercar con
 suavidad y hacia abajo para alejar. El punto bajo el ratón se queda bajo el ratón mientras haces
