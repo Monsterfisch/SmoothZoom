@@ -211,6 +211,7 @@ local lastFlag = nil           -- the game's zoom level at the last step (to not
 local anchorX, anchorY = 0, 0
 local fracX, fracY = 0.0, 0.0
 local lastNow = nil
+local areaW, areaH = nil, nil  -- the map area at the last step
 local animating = false
 local hideAt = 0
 local resetup, mapsize, textWidth, drawMap
@@ -437,7 +438,18 @@ local function step()
   -- a new view with the same magnification changes the world zoom Map Render publishes
   if flag ~= lastFlag then setFactor(mag, curS) end
 
-  zoomingOut = lowest() < 1
+  local lo = lowest()
+  zoomingOut = lo < 1
+  -- a new map area may not allow the scale: it goes up to the new lowest at once
+  local w, h = mapArea()
+  if w ~= areaW or h ~= areaH then
+    areaW, areaH = w, h
+    if zoomingOut and curS < lo then
+      target = lo
+      takeAnchor()
+      apply(lo)
+    end
+  end
   if acc ~= 0 and canZoom() then
     local lo, hi = range()
     -- One step per frame: a mouse that reports several notches per click zooms one step.
@@ -489,11 +501,11 @@ local function safeStep()
   local ok, err = pcall(step)
   if not ok then
     log(ERROR, "smooth-zoom: " .. (tostring(err):gsub("%%", " percent")))
-    w32(D + OFF.NEEDSTEP, 0)
     w32(D + OFF.WHEEL, 0)
     mag, animating = 1.0, false
     setFactor(1, zoomedOut() and 0.5 or 1)
     pcall(resetup, A.vp, u32(A.vp + VP_ZOOMED_OUT))
+    w32(D + OFF.NEEDSTEP, 0)
     local flag = u32(A.vp + VP_ZOOMED_OUT)
     curS = (flag ~= 0) and 0.5 or 1
     target = curS

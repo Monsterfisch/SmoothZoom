@@ -1,6 +1,6 @@
 # Smooth Zoom
 
-Sürüm 1.0.5
+Sürüm 1.0.6
 
 Haritayı fare tekerleğiyle yakınlaştırın. Akıcı biçimde yakınlaştırmak için harita üzerinde
 tekerleği yukarı, uzaklaştırmak için aşağı çevirin. Farenin altındaki nokta yakınlaştırırken

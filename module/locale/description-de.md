@@ -1,6 +1,6 @@
 # Smooth Zoom
 
-Version 1.0.5
+Version 1.0.6
 
 Zoome die Karte mit dem Mausrad. Scrolle über der Karte nach oben, um sanft hineinzuzoomen, und
 nach unten, um herauszuzoomen. Der Punkt unter der Maus bleibt beim Zoomen unter der Maus. Das
