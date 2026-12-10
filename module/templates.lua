@@ -12,12 +12,25 @@ local T = {}
 -- renderMap, which returns to the game's call site.
 T.pre = [[
   pushad
+  ; timing: the time between frames, and the frame's start
+  rdtsc
+  mov ecx, eax
+  sub ecx, [D_PT0]
+  cmp dword [D_PT0], 0
+  je pre_first
+  add [D_PFI], ecx
+  adc dword [D_PFI+4], 0
+pre_first:
+  mov [D_PT0], eax
+  mov dword [D_PVALID], 1
   call dword [TIMEGET]
   mov [D_NOW], eax
   mov dword [D_MAPFRAME], 1
   mov eax, [VPZOOM]
   cmp eax, [D_LASTFLAG]
   jne pre_step
+  cmp dword [D_PFRAMES], PROF_FRAMES
+  jae pre_step
   mov eax, [D_WHEEL]
   or eax, [D_NEEDSTEP]
   jz pre_nostep
@@ -48,6 +61,8 @@ pre_nostep:
   cld
   rep stosd
 pre_noclear:
+  rdtsc
+  mov [D_PT1], eax
   popad
   jmp RENDERMAP
 ]]
@@ -57,25 +72,60 @@ pre_noclear:
 -- screen texts stay sharp and on top at every zoom. The map layers (Map Render) run here, on
 -- the picture before it is enlarged.
 T.rde = [[
+  push eax
+  push edx
+  rdtsc
+  mov [D_PT2], eax
+  or dword [D_PVALID], 2
+  pop edx
+  pop eax
   jmp LAYERS
 ]]
 
 -- Replaces `call updateBuildingPreviewPosition`, which comes after everything other modules
--- draw on the map in the frame hooks before it. While magnified, enlarge the picture; then draw
--- the display elements that were held back. Then the game's call goes on as before.
+-- draw on the map in the frame hooks before it. While zoomed, resample the picture to the
+-- screen; then Map Render's screen layers, then the display elements that were held back. Then
+-- the game's call goes on as before.
 T.ucall = [[
   pushad
+  rdtsc
+  mov [D_PT3], eax
   cmp dword [D_ACTIVE], 0
   je uc_draw
   call UPSCALE
 uc_draw:
+  rdtsc
+  mov [D_PT4], eax
+  call SCREEN
+  rdtsc
+  mov [D_PT5], eax
   call RDE
+  rdtsc
+  mov [D_PT6], eax
+  ; a whole frame was timed: add each part (cycles, 64-bit sums)
+  cmp dword [D_PVALID], 3
+  jne uc_untimed
+  xor ecx, ecx
+uc_sum:
+  mov eax, [D_PT1+ecx*4]
+  sub eax, [D_PT0+ecx*4]
+  add [D_PSUM+ecx*8], eax
+  adc dword [D_PSUM+4+ecx*8], 0
+  inc ecx
+  cmp ecx, 6
+  jb uc_sum
+  inc dword [D_PFRAMES]
+uc_untimed:
+  mov dword [D_PVALID], 0
   popad
   jmp UBPPFN
 ]]
 
 -- Enlarges the top-left (width / zoom) x (height / zoom) of the visible map picture to the
--- whole map area, in place on the map surface. Rows go bottom-up: every source row a result
+-- whole map area, in place on the map surface. Every result pixel samples the source at its
+-- own centre ((x + 0.5) / zoom - 0.5, sz_pos). Enlarging in "sharp" mode the weight between
+-- two source pixels is steepened by the zoom (sharp bilinear): a source pixel stays one solid
+-- block and only the one-pixel seam to its neighbour is blended. Rows go bottom-up: every source row a result
 -- row needs lies at or above it, so nothing is read after it was overwritten (the line
 -- buffers keep the two source rows in use). Smooth: bilinear in 5-bit steps per colour field,
 -- first along each source row into a line buffer, then between the two lines; SSE2, eight
@@ -147,25 +197,20 @@ us_k:
   movd xmm0, eax
   pshufd xmm0, xmm0, 0
   movdqa [UK+80], xmm0
-  xor ecx, ecx
-  xor edx, edx
+  xor edi, edi
 us_colloop:
-  mov eax, edx
-  shr eax, 16
-  add eax, eax
-  mov [COLOFF+ecx*4], eax
-  mov eax, edx
-  shr eax, 11
-  and eax, 31
+  mov eax, edi
+  call sz_pos
+  add ecx, ecx
+  mov [COLOFF+edi*4], ecx
   mov esi, eax
   shl esi, 16
   neg eax
   add eax, 32
   or eax, esi
-  mov [COLW+ecx*4], eax
-  add edx, [D_RFIX]
-  inc ecx
-  cmp ecx, ebp
+  mov [COLW+edi*4], eax
+  inc edi
+  cmp edi, ebp
   jb us_colloop
   cmp dword [D_RFIX], 0x10000
   ja ds_start
@@ -179,11 +224,7 @@ us_colloop:
   mov [D_UDY], eax
 us_row:
   mov eax, [D_UDY]
-  mul dword [D_RFIX]
-  mov ecx, eax
-  shr ecx, 16
-  shr eax, 11
-  and eax, 31
+  call sz_pos
   mov [D_UWY], eax
   mov edx, 32
   sub edx, eax
@@ -217,6 +258,35 @@ us_have:
   dec dword [D_UDY]
   jns us_row
 us_done:
+  ret
+
+; eax = result column or row -> ecx = source column or row, eax = weight of the next one
+; (0..31). Position i * RFIX + D_ACC0 in 16.16 (D_ACC0: half a source step, minus half a pixel
+; when blending), never before 0. D_SHARP: weight (frac - 0.5) * zoom + 0.5, kept in 0..1.
+; Clobbers edx.
+sz_pos:
+  mul dword [D_RFIX]
+  add eax, [D_ACC0]
+  jns sz_p1
+  xor eax, eax
+sz_p1:
+  mov ecx, eax
+  shr ecx, 16
+  and eax, 0xFFFF
+  cmp dword [D_SHARP], 0
+  je sz_p3
+  sub eax, 0x8000
+  imul dword [D_MFIX]
+  shrd eax, edx, 16
+  add eax, 0x8000
+  jns sz_p2
+  xor eax, eax
+sz_p2:
+  cmp eax, 0xFFFF
+  jbe sz_p3
+  mov eax, 0xFFFF
+sz_p3:
+  shr eax, 11
   ret
 
 ; eax = source row, edx = line buffer: per colour field (a * (32 - w) + b * w + 16) >> 5 of the
@@ -394,9 +464,8 @@ us_near:
   mov [D_UDY], eax
 us_nrow:
   mov eax, [D_UDY]
-  mul dword [D_RFIX]
-  shr eax, 16
-  imul esi, eax, PITCH
+  call sz_pos
+  imul esi, ecx, PITCH
   add esi, [D_UBASE]
   mov edi, [D_UDY]
   imul edi, edi, PITCH
@@ -424,11 +493,7 @@ ds_start:
   mov dword [D_UDY], 0
 ds_row:
   mov eax, [D_UDY]
-  mul dword [D_RFIX]
-  mov ecx, eax
-  shr ecx, 16
-  shr eax, 11
-  and eax, 31
+  call sz_pos
   mov [D_UWY], eax
   mov edx, 32
   sub edx, eax
@@ -470,9 +535,8 @@ ds_near:
   mov dword [D_UDY], 0
 ds_nrow:
   mov eax, [D_UDY]
-  mul dword [D_RFIX]
-  shr eax, 16
-  imul esi, eax, PITCH
+  call sz_pos
+  imul esi, ecx, PITCH
   add esi, [D_UBASE]
   mov edi, [D_UDY]
   imul edi, edi, PITCH
@@ -906,6 +970,63 @@ rw_done:
   pop eax
 rw_back:
   jmp ROWSBACK
+]]
+
+-- In playSFXAtLocation (every sound the game plays at a map spot: workers, fights, buildings)
+-- where the volume is stored (`lea ecx, [ecx+ecx*2+0x3EA] / mov [esi+ecx*8], eax`): zoomed
+-- out, the volume is multiplied by D_SOUND / 256. A sound that had any volume keeps at least 1,
+-- so it gets quieter but is never muted.
+T.sound = [[
+  test eax, eax
+  jle sd_store
+  imul eax, [D_SOUND]
+  shr eax, 8
+  jnz sd_store
+  inc eax
+sd_store:
+  lea ecx, [ecx+ecx*2+0x3EA]
+  mov [esi+ecx*8], eax
+  jmp SOUNDBACK
+]]
+
+-- At the start of playSoundStreamUnk(stream, file, ...): ambient stream 1 starting the fire loop
+-- (the game's own pointer to its file name, from the ambient table) sets D_FIRE, anything
+-- else on stream 1 clears it.
+T.fireStart = [[
+  cmp dword [esp+4], 1
+  jne fs_orig
+  xor eax, eax
+  mov edx, [esp+8]
+  cmp edx, [FIREWAV]
+  sete al
+  mov [D_FIRE], eax
+fs_orig:
+  push esi
+  mov esi, ecx
+  cmp dword [esi+8], 0
+  jmp FSBACK
+]]
+
+-- Replaces the game's three calls of AIL_set_stream_volume(stream, volume) (start, volume
+-- change, sound volume option): while stream 1 plays the fire loop, its volume is multiplied by
+-- D_SOUND / 256 like the map sounds, never below 1.
+T.fireVolume = [[
+  mov eax, [esp+4]
+  cmp eax, [STREAM1]
+  jne fv_go
+  cmp dword [D_FIRE], 0
+  je fv_go
+  mov eax, [esp+8]
+  test eax, eax
+  jle fv_go
+  imul eax, [D_SOUND]
+  shr eax, 8
+  jnz fv_set
+  inc eax
+fv_set:
+  mov [esp+8], eax
+fv_go:
+  jmp dword [AILVOL]
 ]]
 
 return T

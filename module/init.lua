@@ -61,6 +61,19 @@ local AOB = {
   -- call resetBatchedRender / mov eax,[ebx+edx*4+table]
   rows = "8D 54 30 FE 8B CB 89 54 24 40 E8 ? ? ? ? 8B 84 93 E8 E5 04 00",
   -- head of focusOnTile: the map turn (0, 6, 4, 2)
+  -- playSFXAtLocation: the volume from the distance to the screen middle and where it is stored
+  -- (the store is 31 bytes in)
+  sound = "BA 64 00 00 00 2B D0 0F AF 97 60 1F 00 00 B8 1F 85 EB 51 F7 EA C1 FA 05 8B C2 C1 E8 1F 03 C2 "
+    .. "8D 8C 49 EA 03 00 00 89 04 CE",
+  -- playAmbientSoundStreamUnk (the sound system at +3; the ambient file table at +0x6B, 72
+  -- bytes an ambient, the fire loop is ambient 3)
+  ambient = "6A 01 B9 ? ? ? ? E8 ? ? ? ? 85 C0 0F 85 ? ? ? ? 8B 4C 24 04 56 8D 34 C9",
+  -- playSoundStreamUnk; its AIL_set_stream_volume call at +0x1B3
+  streamPlay = "56 8B F1 83 7E 08 00 0F 84 ? ? ? ? 53 8B 5C 24 14 F7 C3 00 00 00 40 57",
+  -- setStreamAndSampleVolumeUnk; its AIL_set_stream_volume call at +0x66
+  streamVolume = "56 8B F1 83 7E 08 00 74 ? 57 8B 7C 24 0C 83 7C BE 20 00 74 ? 85 FF 53 8B 5C 24 14 B8 1F 85 EB 51",
+  -- the sound volume option's stream part; its AIL_set_stream_volume call at +0x1E
+  streamOption = "8B 54 B1 5C 0F AF D0 8B 4C B1 0C B8 1F 85 EB 51 F7 EA C1 FA 05 8B C2 C1 E8 1F 03 C2 50 51 FF 15",
   orient = "A1 ? ? ? ? 85 C0 53 55 56 57 8B E9 BF 08 00 00 00 74 22 83 F8 06 75 07 BF 18 3A 01 00 "
     .. "EB 16 83 F8 04 75 07 BF 28 74 02 00",
 }
@@ -72,8 +85,9 @@ local DEFAULTS = {
   zoom_step = 10,        -- percent per wheel notch
   smooth_time = 120,     -- ms, 0 = jump
   anchor = "cursor",     -- "cursor" or "center"
-  smooth_image = true,
-  label = "while_zoomed" -- "while_zoomed", "always", "never"
+  picture = "sharp",     -- "sharp" (sharp bilinear), "soft" (bilinear), "pixels" (nearest)
+  label = "while_zoomed", -- "while_zoomed", "always", "never"
+  quiet_sound = 40,      -- percent: the quietest map sounds get zoomed all the way out (100 = off)
 }
 
 -- The shared data block (offsets).
@@ -84,10 +98,19 @@ local OFF = {
   UW = 0x80, UH = 0x84, UBASE = 0x88,
   UCACHED = 0x9C, ULA = 0xA0, ULB = 0xA4, UDY = 0xA8, UWY = 0xAC, UWYC = 0xB0,
   LL = 0xB4, LT = 0xB8, LR = 0xBC, LB = 0xC0,
-  LASTFLAG = 0xC4,
-  LABELSTR = 0xD0, CLIPADD = 0xF0, CLEARDW = 0xF4,
+  LASTFLAG = 0xC4, SHARP = 0xC8, ACC0 = 0xCC,
+  LABELSTR = 0xD0, CLIPADD = 0xF0, CLEARDW = 0xF4, SOUND = 0xF8, FIRE = 0xFC,
 }
-local DATA_SIZE = 0x100
+-- timing (from 0x100): +PT0..+PT6 the frame's points (low 32 bits of the time stamp counter):
+-- start, before the game draws the map, after it (map layers start), after the map layers
+-- (shrink starts), after the shrink, after the screen layers, after the screen texts and menu;
+-- +PSUM six 64-bit sums of the parts, +PFI the 64-bit sum of the time between frame starts,
+-- +PFRAMES timed frames, +PVALID which points this frame passed (1 start, 2 map layers)
+OFF.PT0, OFF.PT1 = 0x100, 0x104
+OFF.PT2, OFF.PT3, OFF.PT4, OFF.PT5, OFF.PT6 = 0x108, 0x10C, 0x110, 0x114, 0x118
+OFF.PSUM, OFF.PFI, OFF.PFRAMES, OFF.PVALID = 0x120, 0x150, 0x158, 0x15C
+local PROF_FRAMES = 240
+local DATA_SIZE = 0x180
 local LINE = 4096                 -- dwords per buffer, more than the widest map area (4056)
 local FONT = 0x12                 -- the font of the game's wall cost bubble
 
@@ -214,6 +237,12 @@ local function setFactor(m, zoom)
   end
   w32(D + OFF.RFIX, r)
   w32(D + OFF.MFIX, mf)
+  -- every result pixel samples the source at its centre: (x + 0.5) * r - 0.5 when blending,
+  -- (x + 0.5) * r for the nearest pixel; enlarging "sharp" steepens the blend by the zoom
+  local acc0 = math.floor(r / 2)
+  if settings.picture ~= "pixels" then acc0 = acc0 - 0x8000 end
+  w32(D + OFF.ACC0, acc0)
+  w32(D + OFF.SHARP, (settings.picture == "sharp" and m > 1) and 1 or 0)
   w32(A.view.scale, r)
   w32(A.view.zoom, math.floor(zoom * 65536 + 0.5))
   -- a bigger picture is drawn on a cleared surface (rows the game leaves out stay black)
@@ -225,6 +254,18 @@ local function setFactor(m, zoom)
     clear = math.floor(rows * A.view.pitch / 4)
   end
   w32(D + OFF.CLEARDW, clear)
+end
+
+-- Below 100 % the normal view is drawn bigger than the screen and shrunk while it fits: it keeps
+-- the full-size pictures, so the steps between 100 % and 50 % stay sharp. The map surface is
+-- 4056 pixels wide (the picture, the 150-pixel left margin and buildings standing out to the
+-- right) and 2076 rows. Further out the game's zoomed-out view (Z) is used.
+local NORMAL_WIDE = 3100
+local NORMAL_TALL = 1850
+local function normalLowest()
+  local w, h = mapArea()
+  if w <= 0 or h <= 0 then return 1 end
+  return math.min(1, math.max(w / NORMAL_WIDE, h / NORMAL_TALL))
 end
 
 -- How far out the zoom may go. Out there the game draws the map bigger than the screen in its
@@ -252,6 +293,7 @@ end
 
 -- The label text ("150%") and its box width. The game's text width is only asked for once the
 -- game runs (its fonts are not loaded while modules are enabled).
+local setStreamVolume   -- the game's setStreamAndSampleVolumeUnk(sounds, stream, volume)
 local function updateLabel(measure)
   local percent = math.floor(curS * 100 + 0.5)
   local text = tostring(percent) .. "%"
@@ -265,6 +307,16 @@ local function updateLabel(measure)
     if ok and type(w) == "number" and w > 0 and w < 200 then width = w end
   end
   w32(D + OFF.LABELW, width + 12)
+  -- map sounds: as loud as the zoom below 100 %, never below the setting (x 256)
+  local f = math.max(settings.quietSound, math.min(1, curS))
+  local v = math.floor(f * 256 + 0.5)
+  if v ~= u32(D + OFF.SOUND) then
+    w32(D + OFF.SOUND, v)
+    -- the fire loop playing now: set its volume again (the game's own call, scaled on the way)
+    if setStreamVolume and u32(D + OFF.FIRE) ~= 0 then
+      pcall(setStreamVolume, A.sounds, 1, u32(A.sounds + 0x60))
+    end
+  end
 end
 
 -- The lowest and highest scale the wheel may go to now.
@@ -286,10 +338,10 @@ end
 local function apply(s)
   local oldFlag = u32(A.vp + VP_ZOOMED_OUT)
   local flag = oldFlag
-  if zoomingOut then flag = (s < 1 - 1e-9) and 1 or 0 end
+  if zoomingOut then flag = (s < normalLowest() - 1e-9) and 1 or 0 end
   local base = (flag ~= 0) and 0.5 or 1
   local m = s / base
-  if m < 1 and flag == 0 then m = 1 end
+  if m < 1 and flag == 0 and not zoomingOut then m = 1 end
   local vx, vy = s32(A.vp + VP_X), s32(A.vp + VP_Y)
   local old = curS
   setFactor(m, base * m)
@@ -327,9 +379,39 @@ local function takeAnchor()
     anchorX, anchorY = w / 2, h / 2
   end
   fracX, fracY = 0.0, 0.0
+  -- tell the map layers where the zoom is centred
+  if A.view.anchorX then
+    w32(A.view.anchorX, math.floor(anchorX))
+    w32(A.view.anchorY, math.floor(anchorY))
+  end
+end
+
+-- Every PROF_FRAMES timed frames: while zoomed out, one log line with the average time of each
+-- part of a frame, so the slow part can be found; then the sums start again.
+local profNow
+local function profileReport()
+  local frames = u32(D + OFF.PFRAMES)
+  if frames < PROF_FRAMES then return end
+  local now = u32(D + OFF.NOW)
+  local function u64(o) return u32(D + o) + u32(D + o + 4) * 4294967296 end
+  local fi = u64(OFF.PFI)
+  local parts = {}
+  for k = 0, 5 do parts[k + 1] = u64(OFF.PSUM + 8 * k) end
+  for o = OFF.PSUM, OFF.PFRAMES, 4 do w32(D + o, 0) end
+  local last = profNow
+  profNow = now
+  -- the counter's speed from the real time between two reports
+  if last == nil or now <= last or fi <= 0 or curS >= 0.995 then return end
+  local msPerTick = (now - last) / fi
+  local function ms(v) return string.format("%.1f", v * msPerTick / frames) end
+  log(INFO, string.format("smooth-zoom timing at zoom %d (x100), %.0f frames a second, ms a frame: "
+    .. "clear %s, game map %s, map layers %s, shrink %s, screen layers %s, screen texts and menu %s",
+    math.floor(curS * 100 + 0.5), frames * 1000 / (now - last),
+    ms(parts[1]), ms(parts[2]), ms(parts[3]), ms(parts[4]), ms(parts[5]), ms(parts[6])))
 end
 
 local function step()
+  pcall(profileReport)
   local now = u32(D + OFF.NOW)
   local acc = s32(D + OFF.WHEEL)
   if acc ~= 0 then w32(D + OFF.WHEEL, 0) end
@@ -438,6 +520,7 @@ local function readSettings(config)
   local minZoom = num("min_zoom", 20, 100)
   local zoomStep = num("zoom_step", 2, 50)
   local smoothTime = num("smooth_time", 0, 1000)
+  settings.quietSound = num("quiet_sound", 5, 100) / 100
   settings.maxZoom = maxZoom / 100
   settings.minZoom = minZoom / 100
   settings.stepFactor = 1 + zoomStep / 100
@@ -449,9 +532,14 @@ local function readSettings(config)
   local label = config.label
   if label ~= "while_zoomed" and label ~= "always" and label ~= "never" then label = DEFAULTS.label end
   settings.label = label
-  local smooth = config.smooth_image
-  if smooth == nil then smooth = DEFAULTS.smooth_image end
-  settings.smooth = (smooth == true or smooth == "true")
+  local picture = config.picture
+  if picture ~= "sharp" and picture ~= "soft" and picture ~= "pixels" then
+    -- the older on/off setting
+    if config.smooth_image == false or config.smooth_image == "false" then picture = "pixels"
+    else picture = DEFAULTS.picture end
+  end
+  settings.picture = picture
+  settings.smooth = picture ~= "pixels"
   local whole = config.whole_map
   if whole == nil then whole = DEFAULTS.whole_map end
   settings.wholeMap = (whole == true or whole == "true")
@@ -523,6 +611,17 @@ local function install(config)
   local modal, minimap, momp = scan("modal"), scan("minimap"), scan("momp")
   local ctw = scan("ctw")
   local rows, orient = scan("rows"), scan("orient")
+  local sound = scan("sound")
+  local ambient, streamPlay = scan("ambient"), scan("streamPlay")
+  local streamVolume, streamOption = scan("streamVolume"), scan("streamOption")
+  A.sounds = u32(ambient + 3)
+  local fireWav = u32(ambient + 0x6B) + 3 * 72
+  local volumeSites = { streamPlay + 0x1B3, streamVolume + 0x66, streamOption + 0x1E }
+  local ailVolume = u32(volumeSites[1] + 2)
+  for _, site in ipairs(volumeSites) do
+    expect(site, { 0xFF, 0x15 }, "the stream volume call")
+    if u32(site + 2) ~= ailVolume then fail("the stream volume calls differ") end
+  end
 
   A.vp = u32(frame + 26)
   A.hudflag = u32(frame + 9)
@@ -603,6 +702,7 @@ local function install(config)
   local values = {
     D_RFIX = D + OFF.RFIX, D_MFIX = D + OFF.MFIX, D_ACTIVE = D + OFF.ACTIVE, D_WHEEL = D + OFF.WHEEL,
     D_NEEDSTEP = D + OFF.NEEDSTEP, D_SMX = D + OFF.SMX, D_SMY = D + OFF.SMY, D_NOW = D + OFF.NOW,
+    D_SHARP = D + OFF.SHARP, D_ACC0 = D + OFF.ACC0,
     D_MAPFRAME = D + OFF.MAPFRAME, D_LABELON = D + OFF.LABELON, D_SMOOTH = A.view.smooth,
     D_LABELW = D + OFF.LABELW, D_BASE = D + OFF.BASE,
     D_UW = D + OFF.UW, D_UH = D + OFF.UH, D_UBASE = D + OFF.UBASE,
@@ -611,6 +711,13 @@ local function install(config)
     D_LL = D + OFF.LL, D_LT = D + OFF.LT, D_LR = D + OFF.LR, D_LB = D + OFF.LB,
     D_LABELSTR = D + OFF.LABELSTR, D_LASTFLAG = D + OFF.LASTFLAG,
     D_CLIPADD = D + OFF.CLIPADD, D_CLEARDW = D + OFF.CLEARDW, ORIENT = A.orient,
+    D_SOUND = D + OFF.SOUND, SOUNDBACK = sound + 41,
+    D_FIRE = D + OFF.FIRE, FIREWAV = fireWav, FSBACK = streamPlay + 7, STREAM1 = A.sounds + 0x10,
+    AILVOL = ailVolume,
+    D_PT0 = D + OFF.PT0, D_PT1 = D + OFF.PT1, D_PT2 = D + OFF.PT2, D_PT3 = D + OFF.PT3,
+    D_PT4 = D + OFF.PT4, D_PT5 = D + OFF.PT5, D_PT6 = D + OFF.PT6, D_PSUM = D + OFF.PSUM,
+    D_PFI = D + OFF.PFI, D_PFRAMES = D + OFF.PFRAMES, D_PVALID = D + OFF.PVALID,
+    PROF_FRAMES = PROF_FRAMES,
     CLIPFN = clipFn, ROWSBACK = rows + 10,
     COLOFF = COLOFF, COLW = COLW, LINE0 = LINE0, LINE1 = LINE1, UK = UK,
     TIMEGET = A.timeget, MOUSEX = A.mousex, MOUSEY = A.mousey,
@@ -631,6 +738,7 @@ local function install(config)
   local pad = core.allocateCode({ 0x90, 0x90, 0x90, 0x90, 0x90, 0xC3 })
   values.PAD = pad
   values.LAYERS = modules["map-render"]:layerPhase()
+  values.SCREEN = modules["map-render"]:screenPhase()
 
   values.UPSCALE = assemble(templates.upscale, values, "upscale")
   local preStub = assemble(templates.pre, values, "pre")
@@ -641,6 +749,9 @@ local function install(config)
   local labelStub = assemble(templates.label, values, "label")
   local clipStub = assemble(templates.clip, values, "clip")
   local rowsStub = assemble(templates.rows, values, "rows")
+  local soundStub = assemble(templates.sound, values, "sound")
+  local fireStartStub = assemble(templates.fireStart, values, "fire start")
+  local fireVolumeStub = assemble(templates.fireVolume, values, "fire volume")
   values.CALCBOX = assemble(templates.calcbox, values, "calcbox")
 
   local function boxStub(fn, relocated, size, src, dst, what)
@@ -696,6 +807,15 @@ local function install(config)
   writeCall(momp + 10, labelStub)
   writeCall(clipSite, clipStub)
   writeJump(rows + 4, rowsStub, 6)
+  w32(D + OFF.SOUND, 256)
+  writeJump(sound + 31, soundStub, 10)
+  w32(D + OFF.FIRE, 0)
+  writeJump(streamPlay, fireStartStub, 7)
+  for _, site in ipairs(volumeSites) do
+    writeCall(site, fireVolumeStub)
+    core.writeCode(site + 5, { 0x90 })
+  end
+  setStreamVolume = core.exposeCode(streamVolume, 3, 1)
 
   mag, curS, target = 1.0, 1.0, 1.0
   updateLabel(false)

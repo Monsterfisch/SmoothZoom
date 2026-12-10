@@ -1,10 +1,10 @@
 name: smooth-zoom
 display-name: Smooth Zoom
 type: module
-version: 1.0.5
+version: 1.0.10
 author: Monsterfish & Krarilotus
 dependencies:
   custom-hotkeys: ^1.0.0
   map-render: ^1.0.0
 meta:
-  version: 1.0.5
+  version: 1.0.10

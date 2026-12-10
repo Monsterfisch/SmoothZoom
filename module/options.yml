@@ -58,6 +58,17 @@ options:
       min: 0
       max: 1000
       step: 10
+  - url: smooth-zoom.quiet_sound
+    name: smooth-zoom-quiet-sound
+    text: '{{quiet_sound}}'
+    tooltip: '{{quiet_sound_tooltip}}'
+    display: Slider
+    contents:
+      type: integer
+      value: 40
+      min: 5
+      max: 100
+      step: 5
   - url: smooth-zoom.anchor
     name: smooth-zoom-anchor
     text: '{{anchor}}'
@@ -68,13 +79,17 @@ options:
       choices:
       - { name: cursor, text: '{{anchor_cursor}}' }
       - { name: center, text: '{{anchor_center}}' }
-  - url: smooth-zoom.smooth_image
-    name: smooth-zoom-smooth-image
-    text: '{{smooth_image}}'
-    tooltip: '{{smooth_image_tooltip}}'
-    display: Switch
+  - url: smooth-zoom.picture
+    name: smooth-zoom-picture
+    text: '{{picture}}'
+    tooltip: '{{picture_tooltip}}'
+    display: Choice
     contents:
-      value: true
+      value: sharp
+      choices:
+      - { name: sharp, text: '{{picture_sharp}}' }
+      - { name: soft, text: '{{picture_soft}}' }
+      - { name: pixels, text: '{{picture_pixels}}' }
   - url: smooth-zoom.label
     name: smooth-zoom-label
     text: '{{label}}'
