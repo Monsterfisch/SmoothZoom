@@ -65,7 +65,7 @@ options:
     display: Slider
     contents:
       type: integer
-      value: 40
+      value: 100
       min: 5
       max: 100
       step: 5

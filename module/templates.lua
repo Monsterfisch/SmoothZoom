@@ -12,25 +12,12 @@ local T = {}
 -- renderMap, which returns to the game's call site.
 T.pre = [[
   pushad
-  ; timing: the time between frames, and the frame's start
-  rdtsc
-  mov ecx, eax
-  sub ecx, [D_PT0]
-  cmp dword [D_PT0], 0
-  je pre_first
-  add [D_PFI], ecx
-  adc dword [D_PFI+4], 0
-pre_first:
-  mov [D_PT0], eax
-  mov dword [D_PVALID], 1
   call dword [TIMEGET]
   mov [D_NOW], eax
   mov dword [D_MAPFRAME], 1
   mov eax, [VPZOOM]
   cmp eax, [D_LASTFLAG]
   jne pre_step
-  cmp dword [D_PFRAMES], PROF_FRAMES
-  jae pre_step
   mov eax, [D_WHEEL]
   or eax, [D_NEEDSTEP]
   jz pre_nostep
@@ -61,8 +48,6 @@ pre_nostep:
   cld
   rep stosd
 pre_noclear:
-  rdtsc
-  mov [D_PT1], eax
   popad
   jmp RENDERMAP
 ]]
@@ -72,13 +57,6 @@ pre_noclear:
 -- screen texts stay sharp and on top at every zoom. The map layers (Map Render) run here, on
 -- the picture before it is enlarged.
 T.rde = [[
-  push eax
-  push edx
-  rdtsc
-  mov [D_PT2], eax
-  or dword [D_PVALID], 2
-  pop edx
-  pop eax
   jmp LAYERS
 ]]
 
@@ -88,35 +66,12 @@ T.rde = [[
 -- the game's call goes on as before.
 T.ucall = [[
   pushad
-  rdtsc
-  mov [D_PT3], eax
   cmp dword [D_ACTIVE], 0
   je uc_draw
   call UPSCALE
 uc_draw:
-  rdtsc
-  mov [D_PT4], eax
   call SCREEN
-  rdtsc
-  mov [D_PT5], eax
   call RDE
-  rdtsc
-  mov [D_PT6], eax
-  ; a whole frame was timed: add each part (cycles, 64-bit sums)
-  cmp dword [D_PVALID], 3
-  jne uc_untimed
-  xor ecx, ecx
-uc_sum:
-  mov eax, [D_PT1+ecx*4]
-  sub eax, [D_PT0+ecx*4]
-  add [D_PSUM+ecx*8], eax
-  adc dword [D_PSUM+4+ecx*8], 0
-  inc ecx
-  cmp ecx, 6
-  jb uc_sum
-  inc dword [D_PFRAMES]
-uc_untimed:
-  mov dword [D_PVALID], 0
   popad
   jmp UBPPFN
 ]]
