@@ -1,6 +1,6 @@
 # Smooth Zoom
 
-Version 1.0.6
+Version 1.0.11
 
 Zoom the map with the mouse wheel. Scroll up over the map to zoom in smoothly, scroll down to
 zoom out. The point under the mouse stays under the mouse while you zoom. The wheel no longer
