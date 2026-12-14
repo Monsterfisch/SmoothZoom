@@ -414,6 +414,9 @@ local function step()
       target = lo
       takeAnchor()
       apply(lo)
+    elseif zoomingOut and curS < 1 then
+      -- the same scale may need the other view now: the normal view's lowest moved with the area
+      apply(curS)
     end
   end
   if acc ~= 0 and canZoom() then
