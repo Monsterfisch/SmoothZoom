@@ -28,3 +28,5 @@ cat_display_camera: Anzeige und Kamera
 qol: Komfort
 quiet_sound: "Leiseste Kartengeräusche (Prozent)"
 quiet_sound_tooltip: "Herausgezoomt werden die Geräusche von Arbeitern, Kämpfen, Gebäuden und Feuern mit dem Zoom leiser (bei 50 % Zoom halb so laut), aber nie leiser als dieser Wert und nie stumm. 100 = immer volle Lautstärke."
+redraw: "Karte weit herausgezoomt nur jedes N-te Bild neu zeichnen"
+redraw_tooltip: "Weiter herausgezoomt als die eigene Zoomstufe des Spiels muss das Spiel pro Bild ein Vielfaches der Karte zeichnen. 2 oder 3 zeichnet die Karte nur jedes 2. oder 3. Bild neu und zeigt dazwischen das letzte Bild, damit das Spiel auch bei hoher Geschwindigkeit flüssig bleibt. Einheiten und das Spiel selbst sind nicht betroffen, nur wie oft das Kartenbild erneuert wird. 1 = jedes Bild."

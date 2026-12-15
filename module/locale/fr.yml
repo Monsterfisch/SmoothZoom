@@ -28,3 +28,5 @@ cat_display_camera: Affichage et caméra
 qol: Qualité de vie
 quiet_sound: "Sons de carte les plus faibles (pour cent)"
 quiet_sound_tooltip: "En dézoomant, les sons des ouvriers, des combats et des bâtiments baissent avec le zoom (à 50 % de zoom, moitié moins fort), mais jamais en dessous de cette valeur et jamais muets. 100 = toujours plein volume."
+redraw: "Redraw the map every Nth frame when zoomed far out"
+redraw_tooltip: "Zoomed out further than the game's own zoomed-out view, the game has to draw many times more of the map each frame. 2 or 3 draws the map only every 2nd or 3rd frame and shows the last picture in between, which keeps the game smooth at high speeds. Units, troops and the game itself are not affected; only how often the map picture is renewed. 1 = every frame."

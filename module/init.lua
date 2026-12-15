@@ -88,6 +88,7 @@ local DEFAULTS = {
   picture = "sharp",     -- "sharp" (sharp bilinear), "soft" (bilinear), "pixels" (nearest)
   label = "while_zoomed", -- "while_zoomed", "always", "never"
   quiet_sound = 40,      -- percent: the quietest map sounds get zoomed all the way out (100 = off)
+  redraw = 1,            -- zoomed out past the game's own view, the map is drawn every 1st, 2nd or 3rd frame
 }
 
 -- The shared data block (offsets).
@@ -109,6 +110,11 @@ local OFF = {
 OFF.PT0, OFF.PT1 = 0x100, 0x104
 OFF.PT2, OFF.PT3, OFF.PT4, OFF.PT5, OFF.PT6 = 0x108, 0x10C, 0x110, 0x114, 0x118
 OFF.PSUM, OFF.PFI, OFF.PFRAMES, OFF.PVALID = 0x120, 0x150, 0x158, 0x15C
+-- redrawing the map only every EVERY frames when zoomed out: +EVERY the setting, +COUNT frames
+-- since the last drawn one, +SKIP this frame skips the map, +SAVED a finished picture is kept,
+-- with the scale, resolution and HUD state it was made for (+SRFIX, +SRESX, +SRESY, +SHUD)
+OFF.EVERY, OFF.COUNT, OFF.SKIP, OFF.SAVED = 0x160, 0x164, 0x168, 0x16C
+OFF.SRFIX, OFF.SRESX, OFF.SRESY, OFF.SHUD = 0x170, 0x174, 0x178, 0x17C
 local PROF_FRAMES = 240
 local DATA_SIZE = 0x180
 local LINE = 4096                 -- dwords per buffer, more than the widest map area (4056)
@@ -533,6 +539,7 @@ local function readSettings(config)
   local zoomStep = num("zoom_step", 2, 50)
   local smoothTime = num("smooth_time", 0, 1000)
   settings.quietSound = num("quiet_sound", 5, 100) / 100
+  settings.redraw = num("redraw", 1, 3)
   settings.maxZoom = maxZoom / 100
   settings.minZoom = minZoom / 100
   settings.stepFactor = 1 + zoomStep / 100
@@ -711,7 +718,13 @@ local function install(config)
   w32(D + OFF.BASE + 28, s32(A.sc30))
   w32(D + OFF.BASE + 32, s32(A.sc34))
 
+  w32(D + OFF.EVERY, settings.redraw)
+  -- the finished map picture, kept for the frames that skip the map (widest area x tallest)
+  local saveBuf = core.allocate(4056 * 2040 * 2, true)
   local values = {
+    D_EVERY = D + OFF.EVERY, D_COUNT = D + OFF.COUNT, D_SKIP = D + OFF.SKIP, D_SAVED = D + OFF.SAVED,
+    D_SRFIX = D + OFF.SRFIX, D_SRESX = D + OFF.SRESX, D_SRESY = D + OFF.SRESY, D_SHUD = D + OFF.SHUD,
+    SAVEBUF = saveBuf,
     D_RFIX = D + OFF.RFIX, D_MFIX = D + OFF.MFIX, D_ACTIVE = D + OFF.ACTIVE, D_WHEEL = D + OFF.WHEEL,
     D_NEEDSTEP = D + OFF.NEEDSTEP, D_SMX = D + OFF.SMX, D_SMY = D + OFF.SMY, D_NOW = D + OFF.NOW,
     D_SHARP = D + OFF.SHARP, D_ACC0 = D + OFF.ACC0,

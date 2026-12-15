@@ -49,6 +49,39 @@ pre_nostep:
   imul dword [D_RFIX]
   shrd eax, edx, 16
   mov [D_SMY], eax
+  ; zoomed out past the view the game draws, it may redraw the map only every EVERY frames:
+  ; in between, the last finished picture is put back (T.ucall) and the game's map is skipped
+  mov dword [D_SKIP], 0
+  cmp dword [D_RFIX], 0x10000
+  jbe pre_full
+  cmp dword [D_EVERY], 1
+  jbe pre_full
+  cmp dword [D_SAVED], 0
+  je pre_full
+  mov eax, [D_RFIX]
+  cmp eax, [D_SRFIX]
+  jne pre_full
+  mov eax, [RESX]
+  cmp eax, [D_SRESX]
+  jne pre_full
+  mov eax, [RESY]
+  cmp eax, [D_SRESY]
+  jne pre_full
+  mov eax, [HUDFLAG]
+  cmp eax, [D_SHUD]
+  jne pre_full
+  mov eax, [D_COUNT]
+  inc eax
+  cmp eax, [D_EVERY]
+  jae pre_full
+  mov [D_COUNT], eax
+  mov dword [D_SKIP], 1
+  rdtsc
+  mov [D_PT1], eax
+  popad
+  ret
+pre_full:
+  mov dword [D_COUNT], 0
   cmp dword [D_RFIX], 0x10000
   jbe pre_noclear
   mov ecx, [D_CLEARDW]
@@ -79,7 +112,11 @@ T.rde = [[
   or dword [D_PVALID], 2
   pop edx
   pop eax
+  cmp dword [D_SKIP], 0
+  jne rde_skip
   jmp LAYERS
+rde_skip:
+  ret
 ]]
 
 -- Replaces `call updateBuildingPreviewPosition`, which comes after everything other modules
@@ -90,9 +127,64 @@ T.ucall = [[
   pushad
   rdtsc
   mov [D_PT3], eax
+  cmp dword [D_SKIP], 0
+  jne uc_restore
   cmp dword [D_ACTIVE], 0
   je uc_draw
+  mov dword [D_UBASE], 0
   call UPSCALE
+  ; keep the finished picture for the frames that skip the map
+  mov dword [D_SAVED], 0
+  cmp dword [D_EVERY], 1
+  jbe uc_draw
+  cmp dword [D_RFIX], 0x10000
+  jbe uc_draw
+  mov esi, [D_UBASE]
+  test esi, esi
+  jz uc_draw
+  mov edi, SAVEBUF
+  mov edx, [D_UH]
+uc_save:
+  push esi
+  mov ecx, [D_UW]
+  shr ecx, 1
+  cld
+  rep movsd
+  pop esi
+  add esi, PITCH
+  dec edx
+  jnz uc_save
+  mov eax, [D_RFIX]
+  mov [D_SRFIX], eax
+  mov eax, [RESX]
+  mov [D_SRESX], eax
+  mov eax, [RESY]
+  mov [D_SRESY], eax
+  mov eax, [HUDFLAG]
+  mov [D_SHUD], eax
+  mov dword [D_SAVED], 1
+  jmp uc_draw
+uc_restore:
+  mov edi, [SURFPTR]
+  test edi, edi
+  jz uc_draw
+  mov eax, [CAMY]
+  imul eax, eax, PITCH
+  add edi, eax
+  mov eax, [CAMX]
+  lea edi, [edi+eax*2]
+  mov esi, SAVEBUF
+  mov edx, [D_UH]
+uc_put:
+  push edi
+  mov ecx, [D_UW]
+  shr ecx, 1
+  cld
+  rep movsd
+  pop edi
+  add edi, PITCH
+  dec edx
+  jnz uc_put
 uc_draw:
   rdtsc
   mov [D_PT4], eax
