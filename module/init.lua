@@ -87,7 +87,7 @@ local DEFAULTS = {
   anchor = "cursor",     -- "cursor" or "center"
   picture = "sharp",     -- "sharp" (sharp bilinear), "soft" (bilinear), "pixels" (nearest)
   label = "while_zoomed", -- "while_zoomed", "always", "never"
-  quiet_sound = 40,      -- percent: the quietest map sounds get zoomed all the way out (100 = off)
+  quiet_sound = 100,     -- percent: the quietest map sounds get zoomed all the way out (100 = off)
   redraw = 1,            -- zoomed out past the game's own view, the map is drawn every 1st, 2nd or 3rd frame
 }
 
@@ -102,21 +102,12 @@ local OFF = {
   LASTFLAG = 0xC4, SHARP = 0xC8, ACC0 = 0xCC,
   LABELSTR = 0xD0, CLIPADD = 0xF0, CLEARDW = 0xF4, SOUND = 0xF8, FIRE = 0xFC,
 }
--- timing (from 0x100): +PT0..+PT6 the frame's points (low 32 bits of the time stamp counter):
--- start, before the game draws the map, after it (map layers start), after the map layers
--- (shrink starts), after the shrink, after the screen layers, after the screen texts and menu;
--- +PSUM six 64-bit sums of the parts, +PFI the 64-bit sum of the time between frame starts,
--- +PFRAMES timed frames, +PVALID which points this frame passed (1 start, 2 map layers)
-OFF.PT0, OFF.PT1 = 0x100, 0x104
-OFF.PT2, OFF.PT3, OFF.PT4, OFF.PT5, OFF.PT6 = 0x108, 0x10C, 0x110, 0x114, 0x118
-OFF.PSUM, OFF.PFI, OFF.PFRAMES, OFF.PVALID = 0x120, 0x150, 0x158, 0x15C
 -- redrawing the map only every EVERY frames when zoomed out: +EVERY the setting, +COUNT frames
 -- since the last drawn one, +SKIP this frame skips the map, +SAVED a finished picture is kept,
 -- with the scale, resolution and HUD state it was made for (+SRFIX, +SRESX, +SRESY, +SHUD)
-OFF.EVERY, OFF.COUNT, OFF.SKIP, OFF.SAVED = 0x160, 0x164, 0x168, 0x16C
-OFF.SRFIX, OFF.SRESX, OFF.SRESY, OFF.SHUD = 0x170, 0x174, 0x178, 0x17C
-local PROF_FRAMES = 240
-local DATA_SIZE = 0x180
+OFF.EVERY, OFF.COUNT, OFF.SKIP, OFF.SAVED = 0x100, 0x104, 0x108, 0x10C
+OFF.SRFIX, OFF.SRESX, OFF.SRESY, OFF.SHUD = 0x110, 0x114, 0x118, 0x11C
+local DATA_SIZE = 0x120
 local LINE = 4096                 -- dwords per buffer, more than the widest map area (4056)
 local FONT = 0x12                 -- the font of the game's wall cost bubble
 
@@ -393,32 +384,7 @@ local function takeAnchor()
   end
 end
 
--- Every PROF_FRAMES timed frames: while zoomed out, one log line with the average time of each
--- part of a frame, so the slow part can be found; then the sums start again.
-local profNow
-local function profileReport()
-  local frames = u32(D + OFF.PFRAMES)
-  if frames < PROF_FRAMES then return end
-  local now = u32(D + OFF.NOW)
-  local function u64(o) return u32(D + o) + u32(D + o + 4) * 4294967296 end
-  local fi = u64(OFF.PFI)
-  local parts = {}
-  for k = 0, 5 do parts[k + 1] = u64(OFF.PSUM + 8 * k) end
-  for o = OFF.PSUM, OFF.PFRAMES, 4 do w32(D + o, 0) end
-  local last = profNow
-  profNow = now
-  -- the counter's speed from the real time between two reports
-  if last == nil or now <= last or fi <= 0 or curS >= 0.995 then return end
-  local msPerTick = (now - last) / fi
-  local function ms(v) return string.format("%.1f", v * msPerTick / frames) end
-  log(INFO, string.format("smooth-zoom timing at zoom %d (x100), %.0f frames a second, ms a frame: "
-    .. "clear %s, game map %s, map layers %s, shrink %s, screen layers %s, screen texts and menu %s",
-    math.floor(curS * 100 + 0.5), frames * 1000 / (now - last),
-    ms(parts[1]), ms(parts[2]), ms(parts[3]), ms(parts[4]), ms(parts[5]), ms(parts[6])))
-end
-
 local function step()
-  pcall(profileReport)
   local now = u32(D + OFF.NOW)
   local acc = s32(D + OFF.WHEEL)
   if acc ~= 0 then w32(D + OFF.WHEEL, 0) end
@@ -454,6 +420,9 @@ local function step()
       target = lo
       takeAnchor()
       apply(lo)
+    elseif zoomingOut and curS < 1 then
+      -- the same scale may need the other view now: the normal view's lowest moved with the area
+      apply(curS)
     end
   end
   if acc ~= 0 and canZoom() then
@@ -612,6 +581,39 @@ local function registerZoom()
   end
 end
 
+-- Map sounds and the fire loop get quieter while zoomed out (quiet_sound below 100).
+local function installSound()
+  local sound = scan("sound")
+  local ambient, streamPlay = scan("ambient"), scan("streamPlay")
+  local streamVolume, streamOption = scan("streamVolume"), scan("streamOption")
+  expect(ambient + 0x69, { 0x8B, 0x80 }, "the ambient file table")
+  local sounds = u32(ambient + 3)
+  local volumeSites = { streamPlay + 0x1B3, streamVolume + 0x66, streamOption + 0x1E }
+  local ailVolume = u32(volumeSites[1] + 2)
+  for _, site in ipairs(volumeSites) do
+    expect(site, { 0xFF, 0x15 }, "the stream volume call")
+    if u32(site + 2) ~= ailVolume then fail("the stream volume calls differ") end
+  end
+  local values = {
+    D_SOUND = D + OFF.SOUND, SOUNDBACK = sound + 41, D_FIRE = D + OFF.FIRE,
+    FIREWAV = u32(ambient + 0x6B) + 3 * 72, FSBACK = streamPlay + 7, STREAM1 = sounds + 0x10,
+    AILVOL = ailVolume,
+  }
+  local soundStub = assemble(templates.sound, values, "sound")
+  local fireStartStub = assemble(templates.fireStart, values, "fire start")
+  local fireVolumeStub = assemble(templates.fireVolume, values, "fire volume")
+  w32(D + OFF.SOUND, 256)
+  w32(D + OFF.FIRE, 0)
+  writeJump(sound + 31, soundStub, 10)
+  writeJump(streamPlay, fireStartStub, 7)
+  for _, site in ipairs(volumeSites) do
+    writeCall(site, fireVolumeStub)
+    core.writeCode(site + 5, { 0x90 })
+  end
+  A.sounds = sounds
+  setStreamVolume = core.exposeCode(streamVolume, 3, 1)
+end
+
 local function install(config)
   readSettings(config)
 
@@ -630,17 +632,6 @@ local function install(config)
   local modal, minimap, momp = scan("modal"), scan("minimap"), scan("momp")
   local ctw = scan("ctw")
   local rows, orient = scan("rows"), scan("orient")
-  local sound = scan("sound")
-  local ambient, streamPlay = scan("ambient"), scan("streamPlay")
-  local streamVolume, streamOption = scan("streamVolume"), scan("streamOption")
-  A.sounds = u32(ambient + 3)
-  local fireWav = u32(ambient + 0x6B) + 3 * 72
-  local volumeSites = { streamPlay + 0x1B3, streamVolume + 0x66, streamOption + 0x1E }
-  local ailVolume = u32(volumeSites[1] + 2)
-  for _, site in ipairs(volumeSites) do
-    expect(site, { 0xFF, 0x15 }, "the stream volume call")
-    if u32(site + 2) ~= ailVolume then fail("the stream volume calls differ") end
-  end
 
   A.vp = u32(frame + 26)
   A.hudflag = u32(frame + 9)
@@ -736,13 +727,6 @@ local function install(config)
     D_LL = D + OFF.LL, D_LT = D + OFF.LT, D_LR = D + OFF.LR, D_LB = D + OFF.LB,
     D_LABELSTR = D + OFF.LABELSTR, D_LASTFLAG = D + OFF.LASTFLAG,
     D_CLIPADD = D + OFF.CLIPADD, D_CLEARDW = D + OFF.CLEARDW, ORIENT = A.orient,
-    D_SOUND = D + OFF.SOUND, SOUNDBACK = sound + 41,
-    D_FIRE = D + OFF.FIRE, FIREWAV = fireWav, FSBACK = streamPlay + 7, STREAM1 = A.sounds + 0x10,
-    AILVOL = ailVolume,
-    D_PT0 = D + OFF.PT0, D_PT1 = D + OFF.PT1, D_PT2 = D + OFF.PT2, D_PT3 = D + OFF.PT3,
-    D_PT4 = D + OFF.PT4, D_PT5 = D + OFF.PT5, D_PT6 = D + OFF.PT6, D_PSUM = D + OFF.PSUM,
-    D_PFI = D + OFF.PFI, D_PFRAMES = D + OFF.PFRAMES, D_PVALID = D + OFF.PVALID,
-    PROF_FRAMES = PROF_FRAMES,
     CLIPFN = clipFn, ROWSBACK = rows + 10,
     COLOFF = COLOFF, COLW = COLW, LINE0 = LINE0, LINE1 = LINE1, UK = UK,
     TIMEGET = A.timeget, MOUSEX = A.mousex, MOUSEY = A.mousey,
@@ -774,9 +758,6 @@ local function install(config)
   local labelStub = assemble(templates.label, values, "label")
   local clipStub = assemble(templates.clip, values, "clip")
   local rowsStub = assemble(templates.rows, values, "rows")
-  local soundStub = assemble(templates.sound, values, "sound")
-  local fireStartStub = assemble(templates.fireStart, values, "fire start")
-  local fireVolumeStub = assemble(templates.fireVolume, values, "fire volume")
   values.CALCBOX = assemble(templates.calcbox, values, "calcbox")
 
   local function boxStub(fn, relocated, size, src, dst, what)
@@ -832,15 +813,10 @@ local function install(config)
   writeCall(momp + 10, labelStub)
   writeCall(clipSite, clipStub)
   writeJump(rows + 4, rowsStub, 6)
-  w32(D + OFF.SOUND, 256)
-  writeJump(sound + 31, soundStub, 10)
-  w32(D + OFF.FIRE, 0)
-  writeJump(streamPlay, fireStartStub, 7)
-  for _, site in ipairs(volumeSites) do
-    writeCall(site, fireVolumeStub)
-    core.writeCode(site + 5, { 0x90 })
+  if settings.quietSound < 1 then
+    local ok, err = pcall(installSound)
+    if not ok then log(ERROR, "Smooth Zoom's quieter map sounds are off: " .. tostring(err)) end
   end
-  setStreamVolume = core.exposeCode(streamVolume, 3, 1)
 
   mag, curS, target = 1.0, 1.0, 1.0
   updateLabel(false)
