@@ -1,16 +1,14 @@
 name: smooth-zoom-recommended
 display-name: Smooth Zoom Recommended
 author: Monsterfish
-version: 1.0.13
+version: 1.0.14
 type: plugin
 game:
 - SHC==1.41
 - SHCE==1.41
-family:
-- name: smooth-zoom
 meta:
   version: 1.0.0
 dependencies:
   framework: '>=3.0.7'
   frontend: '>=1.0.17'
-  smooth-zoom: ^1.0.13
+  smooth-zoom: ^1.0.14

@@ -710,8 +710,9 @@ local function install(config)
   w32(D + OFF.BASE + 32, s32(A.sc34))
 
   w32(D + OFF.EVERY, settings.redraw)
-  -- the finished map picture, kept for the frames that skip the map (widest area x tallest)
-  local saveBuf = core.allocate(4056 * 2040 * 2, true)
+  -- the finished map picture, kept for the frames that skip the map (widest area x tallest);
+  -- never read or written while every frame is drawn
+  local saveBuf = settings.redraw > 1 and core.allocate(4056 * 2040 * 2, true) or 0
   local values = {
     D_EVERY = D + OFF.EVERY, D_COUNT = D + OFF.COUNT, D_SKIP = D + OFF.SKIP, D_SAVED = D + OFF.SAVED,
     D_SRFIX = D + OFF.SRFIX, D_SRESX = D + OFF.SRESX, D_SRESY = D + OFF.SRESY, D_SHUD = D + OFF.SHUD,
