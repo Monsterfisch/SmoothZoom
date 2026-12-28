@@ -6,8 +6,6 @@ type: plugin
 game:
 - SHC==1.41
 - SHCE==1.41
-family:
-- name: smooth-zoom
 meta:
   version: 1.0.0
 dependencies:
