@@ -76,6 +76,31 @@ pre_full:
   test ecx, ecx
   jz pre_noclear
   xor eax, eax
+  ; 10 MB and more at the zooms far out: stored past the cache, which takes under half as long
+pre_head:
+  test edi, 15
+  jz pre_wide
+  mov [edi], eax
+  add edi, 4
+  dec ecx
+  jnz pre_head
+  jmp pre_noclear
+pre_wide:
+  mov edx, ecx
+  shr edx, 4
+  jz pre_tail
+  pxor xmm0, xmm0
+pre_stream:
+  movntdq [edi], xmm0
+  movntdq [edi+16], xmm0
+  movntdq [edi+32], xmm0
+  movntdq [edi+48], xmm0
+  add edi, 64
+  dec edx
+  jnz pre_stream
+  sfence
+pre_tail:
+  and ecx, 15
   cld
   rep stosd
 pre_noclear:

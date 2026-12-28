@@ -1,0 +1,28 @@
+meta:
+  version: 1.0.0
+config-sparse:
+  modules:
+    smooth-zoom:
+      config:
+        max_zoom:
+          contents:
+            suggested-value: 400
+        min_zoom:
+          contents:
+            suggested-value: 20
+        whole_map:
+          contents:
+            suggested-value: true
+        zoom_step:
+          contents:
+            suggested-value: 7
+        smooth_time:
+          contents:
+            suggested-value: 500
+        quiet_sound:
+          contents:
+            suggested-value: 40
+        redraw:
+          contents:
+            suggested-value: 3
+  plugins: {}
